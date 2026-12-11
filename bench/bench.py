@@ -32,8 +32,8 @@ CHUNK = 1 << 20
 
 VARIANTS = [
     ("built-in trojan", "trojan", None),
-    ("trojan-rs", "trojan-rs", ROOT / "target/wasm32-wasip2/release/trojan.wasm"),
-    ("trojan-py", "trojan-py", ROOT / "target/py/trojan-py.wasm"),
+    ("Rust plugin", "trojan-rs", ROOT / "rust/target/wasm32-wasip2/release/trojan.wasm"),
+    ("Python plugin", "trojan-py", ROOT / "python/target/trojan-py.wasm"),
 ]
 
 

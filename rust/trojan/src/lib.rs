@@ -13,7 +13,7 @@ mod plugin {
     use crate::proto;
 
     wit_bindgen::generate!({
-        path: "../wit",
+        path: "../../wit",
         world: "plugin",
         generate_all,
     });

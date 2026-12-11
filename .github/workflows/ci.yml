@@ -14,20 +14,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: Test
-        run: cargo test --workspace --lib
-      - name: Build plugins
-        run: cargo build --release --target wasm32-wasip2 --workspace
+      - name: Rust
+        working-directory: rust
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo test --workspace --lib
+          cargo build --release --target wasm32-wasip2 --workspace
       - uses: astral-sh/setup-uv@v6
-      - name: Test Python plugins
-        run: python3 -m unittest discover -s trojan-py
-      - name: Build Python plugins
+      - name: Python
+        working-directory: python/trojan
+        run: |
+          python3 -m unittest
+          uvx componentize-py==0.26.0 -d ../../wit -w plugin componentize app -o ../target/trojan-py.wasm
+      - name: Collect
         run: |
           mkdir -p dist
-          cp target/wasm32-wasip2/release/*.wasm dist/
-          cd trojan-py && uvx componentize-py==0.26.0 -d ../wit -w plugin componentize app -o ../dist/trojan-py.wasm
+          cp rust/target/wasm32-wasip2/release/*.wasm python/target/*.wasm dist/
       - uses: actions/upload-artifact@v4
         with:
           name: plugins

@@ -13,8 +13,8 @@ Outbound proxy protocols for [clash-rs](https://github.com/ibigbug/clash-rs), sh
 
 | Plugin | Language | File | TCP | UDP | Notes |
 |---|---|---|---|---|---|
-| [trojan-py](trojan-py) | Python | `trojan-py.wasm` | ✅ | ✅ | Example; 23 MB file, ~245 MiB memory |
-| [trojan-rs](trojan-rs) | Rust | `trojan.wasm` | ✅ | ✅ | 230 KB file; for everyday use |
+| [python/trojan](python/trojan) | Python | `trojan-py.wasm` | ✅ | ✅ | Example; 23 MB file, ~245 MiB memory |
+| [rust/trojan](rust/trojan) | Rust | `trojan.wasm` | ✅ | ✅ | 230 KB file; for everyday use |
 
 Neither supports the `ws` or `grpc` transports yet. Built files are attached to each [release](https://github.com/oxi-proxy/plugins/releases).
 
@@ -47,7 +47,7 @@ The whole proxy entry is passed to the plugin as JSON, so each plugin documents 
 
 ## Writing a plugin
 
-A plugin exports one resource, `proxy`, and gets a `dialer` from clash-rs for each connection. Here is the core of [`trojan-py/app.py`](trojan-py/app.py):
+A plugin exports one resource, `proxy`, and gets a `dialer` from clash-rs for each connection. Here is the core of [`python/trojan/app.py`](python/trojan/app.py):
 
 ```python
 class Trojan(outbound.Proxy):
@@ -94,8 +94,8 @@ For Trojan, the Python plugin uses about the same CPU as the Rust one (see [Perf
 
 | Language | Toolchain | Build |
 |---|---|---|
-| Python | [componentize-py](https://github.com/bytecodealliance/componentize-py) 0.26+ | `cd trojan-py && uvx componentize-py -d ../wit -w plugin componentize app -o trojan-py.wasm` |
-| Rust | [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) 0.64+, `async-spawn` feature | `cargo build --release --target wasm32-wasip2` |
+| Python | [componentize-py](https://github.com/bytecodealliance/componentize-py) 0.26+ | `cd python/trojan && uvx componentize-py -d ../../wit -w plugin componentize app -o ../target/trojan-py.wasm` |
+| Rust | [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) 0.64+, `async-spawn` feature | `cd rust && cargo build --release --target wasm32-wasip2` |
 
 Other languages work as long as their toolchain supports component-model async (`async` functions and `stream<T>`).
 
@@ -125,8 +125,8 @@ Results on one Linux x86_64 machine (clash-rs release build):
 | | CPU per GiB, download | CPU per GiB, upload | clash-rs memory |
 |---|---|---|---|
 | built-in `trojan` | 1.1 s | 1.0 s | 20 MiB |
-| `trojan-rs` | 2.3 s | 2.5 s | 40 MiB |
-| `trojan-py` | 2.5 s | 2.7 s | 245 MiB |
+| Rust plugin | 2.3 s | 2.5 s | 40 MiB |
+| Python plugin | 2.5 s | 2.7 s | 245 MiB |
 
 What this means:
 
@@ -136,14 +136,23 @@ What this means:
 
 ## Development
 
-```sh
-cargo test --workspace --lib                        # Rust unit tests, run natively
-python3 -m unittest discover -s trojan-py           # Python unit tests, run natively
-python3 bench/bench.py --clash /path/to/clash-rs     # benchmark, needs Docker and openssl
-cargo build --release --target wasm32-wasip2        # → target/wasm32-wasip2/release/*.wasm
+Each language has its own folder; `wit/` and `bench/` are shared.
+
+```
+wit/plugin.wit           the interface, copied from clash-rs
+python/trojan/           Python plugin (app.py, proto.py, test_proto.py)
+rust/                    Cargo workspace; rust/trojan is the Rust plugin
+bench/bench.py           benchmark against built-in trojan
 ```
 
-`rust-toolchain.toml` installs the `wasm32-wasip2` target automatically.
+```sh
+(cd rust && cargo test --workspace --lib)                  # Rust unit tests, native
+(cd rust && cargo build --release --target wasm32-wasip2)  # → rust/target/wasm32-wasip2/release/*.wasm
+(cd python/trojan && python3 -m unittest)                  # Python unit tests, native
+python3 bench/bench.py --clash /path/to/clash-rs           # needs Docker and openssl
+```
+
+`rust/rust-toolchain.toml` installs the `wasm32-wasip2` target automatically.
 
 `wit/plugin.wit` is a copy of `clash-lib/src/proxy/plugin/wit/plugin.wit` in clash-rs. Keep the two in sync when the interface changes.
 
