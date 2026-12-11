@@ -16,7 +16,7 @@ Outbound proxy protocols for [clash-rs](https://github.com/ibigbug/clash-rs), sh
 | trojan, [Rust](rust/trojan) | `trojan.wasm` | ✅ | ✅ | For everyday use |
 | trojan, [Python](python/trojan) | `trojan-py.wasm` | ✅ | ✅ | Example of a Python plugin |
 
-Both trojan plugins take the [same options](#trojan-options) and don't support the `ws` or `grpc` transports yet. Built files are attached to each [release](https://github.com/oxi-proxy/plugins/releases).
+Both trojan plugins take the [same options](#trojan-options) and don't support the `ws` or `grpc` transports yet. Built files are attached to each [release](https://github.com/oxi-proxy/plugins/releases). See [Performance](#performance) for how they compare with built-in `trojan`.
 
 ## Usage
 
@@ -44,6 +44,28 @@ rules:
 ```
 
 The whole proxy entry is passed to the plugin as JSON, so each plugin documents its own options. clash-rs itself handles common fields such as `dialer-proxy`.
+
+## Performance
+
+`bench/bench.py` runs the same workload through built-in `trojan` and both plugins: a trojan-go server in Docker, one clash-rs per variant, 1 GiB transfers over SOCKS5 on loopback, median of 3 runs.
+
+```sh
+python3 bench/bench.py --clash /path/to/clash-rs   # built with the plugin feature
+```
+
+Results on one Linux x86_64 machine (clash-rs release build):
+
+| | CPU per GiB, download | CPU per GiB, upload | clash-rs memory |
+|---|---|---|---|
+| built-in `trojan` | 1.1 s | 1.0 s | 20 MiB |
+| Rust plugin | 2.3 s | 2.5 s | 40 MiB |
+| Python plugin | 2.5 s | 2.7 s | 245 MiB |
+
+What this means:
+
+- **Speed is not the limit.** Every variant moved 370–620 MB/s, which is what the benchmark's own client could drive; real links are far slower. An earlier run with `curl` as the client reached 660–930 MB/s for all three.
+- **A plugin costs about twice the CPU of built-in code.** Most of that is copying data between clash-rs and the plugin, so it is nearly the same for Rust and Python. On a router or phone, that is the number to watch.
+- **Python costs memory, not speed, for Trojan.** The CPython interpreter adds about 200 MiB. Trojan only frames a header; a protocol that encrypts every byte inside the plugin would also be much slower in Python.
 
 ## Writing a plugin
 
@@ -81,28 +103,6 @@ The option names match the built-in `trojan` type. Tested against trojan-go.
 | `skip-cert-verify` | `false` | |
 | `udp` | `false` | UDP over the Trojan stream |
 | `network` | `tcp` | Any other value is rejected |
-
-### Performance
-
-`bench/bench.py` runs the same workload through built-in `trojan` and both plugins: a trojan-go server in Docker, one clash-rs per variant, 1 GiB transfers over SOCKS5 on loopback, median of 3 runs.
-
-```sh
-python3 bench/bench.py --clash /path/to/clash-rs   # built with the plugin feature
-```
-
-Results on one Linux x86_64 machine (clash-rs release build):
-
-| | CPU per GiB, download | CPU per GiB, upload | clash-rs memory |
-|---|---|---|---|
-| built-in `trojan` | 1.1 s | 1.0 s | 20 MiB |
-| Rust plugin | 2.3 s | 2.5 s | 40 MiB |
-| Python plugin | 2.5 s | 2.7 s | 245 MiB |
-
-What this means:
-
-- **Speed is not the limit.** Every variant moved 370–620 MB/s, which is what the benchmark's own client could drive; real links are far slower. An earlier run with `curl` as the client reached 660–930 MB/s for all three.
-- **A plugin costs about twice the CPU of built-in code.** Most of that is copying data between clash-rs and the plugin, so it is nearly the same for Rust and Python. On a router or phone, that is the number to watch.
-- **Python costs memory, not speed, for Trojan.** The CPython interpreter adds about 200 MiB. Trojan only frames a header; a protocol that encrypts every byte inside the plugin would also be much slower in Python.
 
 ## Repository layout
 
