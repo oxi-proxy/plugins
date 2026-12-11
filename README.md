@@ -13,8 +13,8 @@ Outbound proxy protocols for [clash-rs](https://github.com/ibigbug/clash-rs), sh
 
 | Plugin | Language | File | TCP | UDP | Notes |
 |---|---|---|---|---|---|
-| [trojan-py](trojan-py) | Python | `trojan-py.wasm` | ✅ | ✅ | Example; about 23 MB and 250 MB of memory |
-| [trojan-rs](trojan-rs) | Rust | `trojan.wasm` | ✅ | ✅ | About 230 KB, for everyday use |
+| [trojan-py](trojan-py) | Python | `trojan-py.wasm` | ✅ | ✅ | Example; 23 MB file, ~245 MiB memory |
+| [trojan-rs](trojan-rs) | Rust | `trojan.wasm` | ✅ | ✅ | 230 KB file; for everyday use |
 
 Neither supports the `ws` or `grpc` transports yet. Built files are attached to each [release](https://github.com/oxi-proxy/plugins/releases).
 
@@ -90,7 +90,7 @@ Keep the wire format in its own module so it can be unit-tested without building
 
 ### Choosing a language
 
-The Python plugin is about as fast as the Rust one for Trojan, because Trojan only adds a header and the bulk data is copied in 64 KiB chunks. The cost is size and memory: the component carries a CPython interpreter, so it is about 23 MB and the clash-rs process uses roughly 250 MB instead of 50 MB. Protocols that encrypt or transform every byte will also be much slower in Python. Use Python to prototype or for light protocols, and a compiled language for plugins many people will run.
+For Trojan, the Python plugin uses about the same CPU as the Rust one (see [Performance](#performance)), because Trojan only adds a header and bulk data is copied in 64 KiB chunks. The cost is size and memory: the component carries a CPython interpreter, so the file is about 23 MB and clash-rs uses about 245 MiB instead of 40 MiB. Protocols that encrypt or transform every byte will also be much slower in Python. Use Python to prototype or for light protocols, and a compiled language for plugins many people will run.
 
 | Language | Toolchain | Build |
 |---|---|---|
@@ -114,22 +114,32 @@ Both versions accept the same options as the built-in `trojan` type and work wit
 
 ### Performance
 
-Measured against a local trojan-go server over loopback, in the same clash-rs build:
+`bench/bench.py` runs the same workload through built-in `trojan` and both plugins: a trojan-go server in Docker, one clash-rs per variant, 1 GiB transfers over SOCKS5 on loopback, median of 3 runs.
 
-| | built-in `trojan` | `trojan-rs` | `trojan-py` |
+```sh
+python3 bench/bench.py --clash /path/to/clash-rs   # built with the plugin feature
+```
+
+Results on one Linux x86_64 machine (clash-rs release build):
+
+| | CPU per GiB, download | CPU per GiB, upload | clash-rs memory |
 |---|---|---|---|
-| Download | 720–930 MB/s | 660–720 MB/s | 660–710 MB/s |
-| Upload | 820–1140 MB/s | 750–940 MB/s | 730–790 MB/s |
-| clash-rs CPU per 2 GiB uploaded | 1.4–1.9 s | 4.2–4.5 s | 4.8–5.3 s |
-| clash-rs memory | ~50 MB | ~50 MB | ~250 MB |
+| built-in `trojan` | 1.1 s | 1.0 s | 20 MiB |
+| `trojan-rs` | 2.3 s | 2.5 s | 40 MiB |
+| `trojan-py` | 2.5 s | 2.7 s | 245 MiB |
 
-Most of a plugin's extra CPU is spent copying data between clash-rs and the plugin, whatever the language.
+What this means:
+
+- **Speed is not the limit.** Every variant moved 370–620 MB/s, which is what the benchmark's own client could drive; real links are far slower. An earlier run with `curl` as the client reached 660–930 MB/s for all three.
+- **A plugin costs about twice the CPU of built-in code.** Most of that is copying data between clash-rs and the plugin, so it is nearly the same for Rust and Python. On a router or phone, that is the number to watch.
+- **Python costs memory, not speed, for Trojan.** The CPython interpreter adds about 200 MiB. Trojan only frames a header; a protocol that encrypts every byte inside the plugin would also be much slower in Python.
 
 ## Development
 
 ```sh
 cargo test --workspace --lib                        # Rust unit tests, run natively
 python3 -m unittest discover -s trojan-py           # Python unit tests, run natively
+python3 bench/bench.py --clash /path/to/clash-rs     # benchmark, needs Docker and openssl
 cargo build --release --target wasm32-wasip2        # → target/wasm32-wasip2/release/*.wasm
 ```
 
