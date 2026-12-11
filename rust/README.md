@@ -61,4 +61,5 @@ Things to know:
 - **Streams**: `wit_stream::new::<T>()` returns a `(writer, reader)` pair. Dropping a writer ends the stream for the reader.
 - **Background work**: a connection keeps running after `connect_stream` returns. Start the copying with `wit_bindgen::spawn_local`.
 - **Wasm-only code**: put the bindings behind `#[cfg(target_family = "wasm")]` and keep the protocol in a plain module (`proto.rs` here), so `cargo test` runs on the host.
-- **Errors**: return `Err(String)` to fail a call. A panic traps the plugin, which clash-rs then restarts.
+- **Errors**: return `Err(String)` from a `connect_*` call to fail that connection. From `create`, it fails every connection through the proxy, since `create` runs on first use. A panic traps the plugin; clash-rs fails the connection and restarts the plugin for the next one.
+- **Logging**: `oxi_proxy::plugin::host::log(LogLevel::Info, "...")` writes to the clash-rs log; stdout and stderr are not shown.

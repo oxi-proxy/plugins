@@ -53,8 +53,10 @@ Things to know:
 
 - **Streams**: `wit.byte_stream()` returns a `(writer, reader)` pair for `stream<u8>`, and `wit.oxi_proxy_plugin_v0_1_types_packet_stream()` one for `stream<packet>`. Close each end with `with`, so the other side sees the end of the stream.
 - **Background work**: a connection keeps running after `connect_stream` returns. Start the copying with `componentize_py_async_support.spawn(...)`, as `send_bytes` does.
-- **Errors**: raise `componentize_py_types.Err("message")` from `create` or a `connect_*` call; clash-rs logs the message and fails that connection. Any other exception traps the plugin, which clash-rs then restarts.
-- **Imports**: the standard library is available, but there are no files or sockets. Pure-Python packages can be vendored next to `app.py`.
+- **Errors**: raise `componentize_py_types.Err("message")` from a `connect_*` call to fail that connection; clash-rs logs the message. Raised from `create`, it fails every connection through the proxy, since `create` runs on first use.
+- **Other exceptions** trap the plugin. clash-rs logs `plugin instance failed` with a wasm backtrace, not the Python traceback, fails the connection and restarts the plugin for the next one. Catch and log anything you want to see.
+- **Logging**: `host.log(LogLevel.INFO, "...")` (from `wit.imports.oxi_proxy.plugin_v0_1`) writes to the clash-rs log; `print` output is not shown.
+- **Imports**: the standard library works, but `open`, `os.listdir` and `socket` fail: there are no files or sockets. Pure-Python packages can be copied next to `app.py`; componentize-py bundles them.
 
 ## Cost
 

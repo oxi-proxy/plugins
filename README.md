@@ -4,7 +4,7 @@ Outbound proxy protocols for [clash-rs](https://github.com/ibigbug/clash-rs), sh
 
 - **Write it in any language**: a plugin is a WebAssembly component that implements the `oxi-proxy:plugin@0.1.0` [WIT world](wit/plugin.wit). This repo has the same protocol in [Python](python) and in [Rust](rust); any toolchain that supports component-model async can be used.
 - **Drop-in**: download a `.wasm`, declare it in your config, and use it like a built-in `type`.
-- **Sandboxed**: a plugin has no file system and no sockets of its own. It reaches the network only through clash-rs, so `dialer-proxy`, interface binding and routing marks apply to it as they do to built-in proxies.
+- **Sandboxed**: a plugin cannot open files or sockets. It reaches the network only through clash-rs, so `dialer-proxy` and routing marks apply to its connections as they do to built-in proxies.
 
 > [!NOTE]
 > Plugin support in clash-rs is new ([clash-rs#1742](https://github.com/ibigbug/clash-rs/pull/1742)), and the interface may change before 1.0.
@@ -51,11 +51,12 @@ A plugin is a WebAssembly component built against [`wit/plugin.wit`](wit/plugin.
 
 | | |
 |---|---|
-| `create(options)` | Parse the JSON proxy entry. Return an error to reject the config. |
+| `create(options)` | Parse the JSON proxy entry. Called when the proxy is first used, not at config load; if it returns an error, every connection through the proxy fails with that message. |
 | `supports-udp()` | Whether the proxy carries UDP. |
 | `connect-stream(dialer, target, tx)` | Open a TCP-like connection to `target`. `tx` carries bytes from the app; return the stream that carries bytes back to it. |
 | `connect-datagram(dialer, tx)` | The same for UDP, using `stream<packet>` in both directions. |
 | `dialer.connect-tcp` / `connect-tls` / `bind-udp` / `resolve` | Network access, provided by clash-rs. |
+| `log(level, message)` | Writes to the clash-rs log, tagged with the plugin name. |
 
 When the app closes its side, `tx` ends; the plugin should then end the stream it returned. Keep the wire format in its own module so it can be unit-tested without building the component.
 
@@ -70,7 +71,7 @@ Python is the quickest way to write and try a protocol. Its plugins carry a CPyt
 
 ## trojan options
 
-Both versions accept the same options as the built-in `trojan` type and work with trojan-go and Xray servers.
+The option names match the built-in `trojan` type. Tested against trojan-go.
 
 | Option | Default | Notes |
 |---|---|---|
