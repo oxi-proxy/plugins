@@ -12,8 +12,8 @@ clash-rs must be built with the `plugin` feature. Build the plugins first
 
 import argparse
 import http.server
+import multiprocessing
 import os
-import queue
 import shutil
 import socket
 import socketserver
@@ -71,7 +71,7 @@ class Origin(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(n))
         self.end_headers()
-        buf = bytes(CHUNK)
+        buf = memoryview(bytes(CHUNK))
         while n:
             k = min(n, CHUNK)
             self.wfile.write(buf[:k])
@@ -83,42 +83,65 @@ class Origin(http.server.BaseHTTPRequestHandler):
 
 # Sink: reads until EOF and reports the byte count. Not sent back over the
 # connection: trojan-go closes both directions on a half-close.
-RECEIVED: "queue.Queue[int]" = queue.Queue()
-
-
 class Sink(socketserver.BaseRequestHandler):
+    received: "multiprocessing.Queue[int]"
+
     def handle(self):
         n = 0
-        while data := self.request.recv(CHUNK):
-            n += len(data)
-        RECEIVED.put(n)
+        buf = bytearray(CHUNK)
+        while k := self.request.recv_into(buf):
+            n += k
+        self.received.put(n)
 
 
-def download(proxy: int, origin: int, size: int) -> float:
+def serve(ports: "multiprocessing.Queue[int]", received: "multiprocessing.Queue[int]") -> None:
+    """Runs the origin and the sink in their own process, so they don't share
+    the GIL with the client."""
+    Sink.received = received
+    origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
+    sink = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Sink)
+    ports.put(origin.server_address[1])
+    ports.put(sink.server_address[1])
+    threading.Thread(target=sink.serve_forever, daemon=True).start()
+    origin.serve_forever()
+
+
+def download_one(proxy: int, origin: int, size: int) -> None:
     c = socks_connect(proxy, origin)
-    t = time.perf_counter()
     c.sendall(f"GET /{size} HTTP/1.0\r\nHost: x\r\n\r\n".encode())
     got = 0
-    while data := c.recv(CHUNK):
-        got += len(data)
-    dt = time.perf_counter() - t
+    buf = bytearray(CHUNK)
+    while k := c.recv_into(buf):
+        got += k
     c.close()
     assert got > size, f"short download: {got}"
-    return size / dt
 
 
-def upload(proxy: int, sink: int, size: int) -> float:
+def upload_one(proxy: int, sink: int, size: int) -> None:
     c = socks_connect(proxy, sink)
     buf = bytes(CHUNK)
-    t = time.perf_counter()
     for _ in range(size // CHUNK):
         c.sendall(buf)
     c.shutdown(socket.SHUT_WR)
-    got = RECEIVED.get(timeout=60)
-    dt = time.perf_counter() - t
+    c.recv(1)  # returns when the server side closes
     c.close()
-    assert got == size, f"sink got {got}, want {size}"
-    return size / dt
+
+
+def transfer(fn, proxy: int, peer: int, size: int, streams: int, received=None) -> float:
+    """Moves `size` bytes over `streams` parallel connections, one client
+    process each; returns bytes per second."""
+    each = size // streams
+    clients = [multiprocessing.Process(target=fn, args=(proxy, peer, each)) for _ in range(streams)]
+    t = time.perf_counter()
+    for c in clients:
+        c.start()
+    if received is not None:
+        got = [received.get(timeout=120) for _ in clients]
+        assert got == [each] * streams, f"sink got {got}, want {each} each"
+    for c in clients:
+        c.join()
+        assert c.exitcode == 0, "client failed"
+    return each * streams / (time.perf_counter() - t)
 
 
 def cpu_seconds(pid: int) -> float:
@@ -138,8 +161,19 @@ def main() -> None:
     ap.add_argument("--clash", required=True, help="clash-rs binary built with the plugin feature")
     ap.add_argument("--size-mib", type=int, default=1024)
     ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--streams", type=int, default=8, help="parallel connections per transfer")
+    ap.add_argument("--cpus", default="0",
+                    help="CPUs clash-rs may use, as for taskset (default: one core, so clash-rs is the bottleneck); 'all' to not pin")
     args = ap.parse_args()
     size = args.size_mib * CHUNK
+    others = ""
+    if args.cpus != "all":
+        # Keep the server, origin, sink and client off clash-rs's CPUs.
+        pinned = {int(c) for part in args.cpus.split(",") for c in (
+            range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1))}
+        rest = sorted(os.sched_getaffinity(0) - pinned)
+        os.sched_setaffinity(0, rest)
+        others = ",".join(map(str, rest))
 
     work = Path(tempfile.mkdtemp(prefix="oxi-bench-"))
     procs: list[subprocess.Popen] = []
@@ -159,7 +193,8 @@ def main() -> None:
   "ssl": {{"cert": "/cert.pem", "key": "/key.pem", "sni": "example.org"}}
 }}""")
         subprocess.run(
-            ["docker", "run", "-d", "--rm", "--name", container, "--network", "host",
+            ["docker", "run", "-d", "--rm", "--name", container, "--network", "host"]
+            + (["--cpuset-cpus", others] if others else []) + [
              "-v", f"{work}/server.json:/etc/trojan-go/config.json:ro",
              "-v", f"{work}/cert.pem:/cert.pem:ro", "-v", f"{work}/key.pem:/key.pem:ro",
              TROJAN_GO],
@@ -167,11 +202,10 @@ def main() -> None:
         )
         wait_port(trojan_port)
 
-        origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
-        sink = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Sink)
-        for srv in (origin, sink):
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
-        origin_port, sink_port = origin.server_address[1], sink.server_address[1]
+        ports, received = multiprocessing.Queue(), multiprocessing.Queue()
+        servers = multiprocessing.Process(target=serve, args=(ports, received), daemon=True)
+        servers.start()
+        origin_port, sink_port = ports.get(timeout=10), ports.get(timeout=10)
 
         rows = []
         for label, typ, wasm in VARIANTS:
@@ -192,18 +226,24 @@ def main() -> None:
                 "    skip-cert-verify: true", "rules:", "  - MATCH,p",
             ]
             (d / "config.yaml").write_text("\n".join(cfg) + "\n")
-            p = subprocess.Popen([args.clash, "-d", d, "-c", "config.yaml"],
+            cmd = [args.clash, "-d", d, "-c", "config.yaml"]
+            if args.cpus != "all":
+                cmd = ["taskset", "-c", args.cpus] + cmd
+            p = subprocess.Popen(cmd,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             procs.append(p)
             wait_port(port)
-            download(port, origin_port, CHUNK)  # starts the plugin instance
+            download_one(port, origin_port, CHUNK)  # starts the plugin instance
 
             result = {}
-            for name, fn, peer in (("down", download, origin_port), ("up", upload, sink_port)):
+            for name, fn, peer, rx in (
+                ("down", download_one, origin_port, None),
+                ("up", upload_one, sink_port, received),
+            ):
                 speeds, cpus = [], []
                 for _ in range(args.runs):
                     c0 = cpu_seconds(p.pid)
-                    speeds.append(fn(port, peer, size) / 1e6)
+                    speeds.append(transfer(fn, port, peer, size, args.streams, rx) / 1e6)
                     cpus.append((cpu_seconds(p.pid) - c0) / args.size_mib * 1024)
                 result[name] = (statistics.median(speeds), statistics.median(cpus))
             result["rss"] = rss_mib(p.pid)
@@ -212,7 +252,9 @@ def main() -> None:
             p.wait()
             print(f"done: {label}", file=sys.stderr)
 
-        print(f"\n{args.runs} runs of {args.size_mib} MiB each, median; CPU is clash-rs CPU time per GiB.\n")
+        cpus = "unpinned" if args.cpus == "all" else f"clash-rs pinned to CPU {args.cpus}"
+        print(f"\n{args.runs} runs of {args.size_mib} MiB over {args.streams} connections, median, "
+              f"{cpus}; CPU is clash-rs CPU time per GiB.\n")
         print("| | Download | Upload | CPU/GiB down | CPU/GiB up | Memory |")
         print("|---|---|---|---|---|---|")
         for label, r in rows:

@@ -47,25 +47,26 @@ The whole proxy entry is passed to the plugin as JSON, so each plugin documents 
 
 ## Performance
 
-`bench/bench.py` runs the same workload through built-in `trojan` and both plugins: a trojan-go server in Docker, one clash-rs per variant, 1 GiB transfers over SOCKS5 on loopback, median of 3 runs.
+`bench/bench.py` measures how much traffic one CPU core of clash-rs can carry through built-in `trojan` and each plugin. It starts a trojan-go server in Docker and one clash-rs per variant, pins clash-rs to one core and everything else to the other cores, and pushes 1 GiB over 8 parallel SOCKS5 connections on loopback, so clash-rs is the bottleneck.
 
 ```sh
-python3 bench/bench.py --clash /path/to/clash-rs   # built with the plugin feature
+python3 bench/bench.py --clash /path/to/clash-rs   # built with the plugin feature; needs Docker and openssl
 ```
 
-Results on one Linux x86_64 machine (clash-rs release build):
+Linux x86_64, clash-rs release build, median of 3 runs:
 
-| | CPU per GiB, download | CPU per GiB, upload | clash-rs memory |
-|---|---|---|---|
-| built-in `trojan` | 1.1 s | 1.0 s | 20 MiB |
-| Rust plugin | 2.3 s | 2.5 s | 40 MiB |
-| Python plugin | 2.5 s | 2.7 s | 245 MiB |
+| | Download | Upload | CPU per GiB, down | CPU per GiB, up | clash-rs memory |
+|---|---|---|---|---|---|
+| built-in `trojan` | 1202 MB/s | 1188 MB/s | 0.84 s | 0.67 s | 21 MiB |
+| Rust plugin | 1070 MB/s (−11%) | 965 MB/s (−19%) | 0.99 s | 1.01 s | 30 MiB |
+| Python plugin | 939 MB/s (−22%) | 719 MB/s (−39%) | 1.14 s | 1.49 s | 86 MiB |
 
-What this means:
+A second run with 16 connections gave the same picture (within 10%).
 
-- **Speed is not the limit.** Every variant moved 370–620 MB/s, which is what the benchmark's own client could drive; real links are far slower. An earlier run with `curl` as the client reached 660–930 MB/s for all three.
-- **A plugin costs about twice the CPU of built-in code.** Most of that is copying data between clash-rs and the plugin, so it is nearly the same for Rust and Python. On a router or phone, that is the number to watch.
-- **Python costs memory, not speed, for Trojan.** The CPython interpreter adds about 200 MiB. Trojan only frames a header; a protocol that encrypts every byte inside the plugin would also be much slower in Python.
+- **A Rust plugin carries 10–20% less per core** than built-in code.
+- **The Python plugin falls further behind on upload** (−39%), the direction in which its Python code copies every chunk. On download it returns the server's stream to clash-rs unchanged, and it trails the Rust plugin by about 10%.
+- **Memory** grows with the plugin: the Python component carries a CPython interpreter. Without pinning, on a 32-core machine, clash-rs used about 40 MiB with the Rust plugin and 245 MiB with the Python one.
+- Real links are usually much slower than one core can push, so on a desktop the difference rarely shows; on a router it shows as CPU load.
 
 ## Writing a plugin
 
@@ -86,10 +87,10 @@ Pick a language and follow its guide; each has the Trojan plugin as a worked exa
 
 | Language | Guide | Toolchain | Plugin file | Memory in clash-rs |
 |---|---|---|---|---|
-| Python | [python/](python) | componentize-py 0.26+ | ~23 MB | ~245 MiB |
-| Rust | [rust/](rust) | wit-bindgen 0.64+ | ~230 KB | ~40 MiB |
+| Python | [python/](python) | componentize-py 0.26+ | ~23 MB | 86–245 MiB |
+| Rust | [rust/](rust) | wit-bindgen 0.64+ | ~230 KB | 30–40 MiB |
 
-Python is the quickest way to write and try a protocol. Its plugins carry a CPython interpreter, and protocols that encrypt or transform every byte run much slower in it, so use a compiled language for plugins many people will run. Other languages work as long as their toolchain supports component-model async (`async` functions and `stream<T>`).
+Python is the quickest way to write and try a protocol. Its plugins carry a CPython interpreter and pass data through slower Python code (see [Performance](#performance)), so use a compiled language for plugins many people will run. Other languages work as long as their toolchain supports component-model async (`async` functions and `stream<T>`).
 
 ## trojan options
 

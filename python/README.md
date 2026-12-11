@@ -60,4 +60,4 @@ Things to know:
 
 ## Cost
 
-The interpreter makes the component about 23 MB and adds about 200 MiB to clash-rs's memory. For Trojan, which only adds a header and passes bulk data through in 64 KiB chunks, CPU use is close to the Rust plugin; see [Performance](../README.md#performance). A protocol that encrypts every byte in Python would be much slower.
+The interpreter makes the component about 23 MB, and clash-rs used 86–245 MiB of memory with the Trojan plugin, against 30–40 MiB with the Rust one. Per CPU core, the Python Trojan plugin carried 22% less download and 39% less upload than built-in `trojan`; see [Performance](../README.md#performance). Data that passes through your Python code is what costs: a protocol that encrypts every byte in Python would be far slower.
